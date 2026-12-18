@@ -193,6 +193,22 @@ are particularly useful when deploying Cabbie as a service.
 To create an enforcement, place a json file (ending in .json) under the Cabbie
 ProgramData directory (C:\ProgramData\Cabbie).
 
+Cabbie creates `C:\ProgramData\Cabbie` automatically with a protected DACL
+restricting write access to `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`
+while granting read access to `BUILTIN\Users`. Both the directory and every
+`.json` file inside it must be owned by `SYSTEM`, `Administrators`, or
+`TrustedInstaller`, must not be symbolic links, junctions, or hard-linked files,
+and must not grant write, delete, or permission-change rights to
+non-administrative accounts. Cabbie skips and logs any directory or file that
+fails these checks, ignores empty `.json` files, and on startup tightens legacy
+unprotected directories owned by trusted principals in place. When upgrading an
+older standalone installation that previously allowed non-administrative local
+writes under `C:\ProgramData\Cabbie`, recreating `C:\ProgramData\Cabbie` (or
+removing any non-administrative `.json` files) from an elevated administrator
+prompt is required; otherwise rejected `.json` files keep update unhiding paused
+and cause driver-only installs to fail (or mixed update runs to skip driver
+updates) until removed.
+
 Required updates can be designated as a list of zero or more KB article strings
 under the `required` key. To hide an update from cabbie, place the KB article
 string under the `hidden` key or use the client-side Windows Update Agent (WUA)

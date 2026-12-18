@@ -35,9 +35,9 @@ import (
 	"github.com/google/cabbie/updates"
 	"github.com/google/deck"
 	"github.com/google/aukera/client"
+	"golang.org/x/sys/windows"
 	"github.com/google/subcommands"
 	"github.com/google/glazier/go/helpers"
-	"golang.org/x/sys/windows"
 )
 
 // Available flags
@@ -328,6 +328,10 @@ func installCollection(s *session.UpdateSession, c *updatecollection.Collection,
 	}, err
 }
 
+func shouldSkipDriverUpdate(skipDrivers bool, u *updates.Update) bool {
+	return skipDrivers && u != nil && (u.DriverClass != "" || u.InCategories([]string{"Drivers"}))
+}
+
 func (i *installCmd) installUpdates(ctx context.Context) error {
 	// If monthly patches are disabled, and no specific update type was requested, do nothing.
 	if config.InstallMonthlyPatches == 0 && !i.all && !i.drivers && !i.virusDef && i.kbs == "" {
@@ -399,12 +403,21 @@ func (i *installCmd) installUpdates(ctx context.Context) error {
 	anyRebootRequired := false
 
 	kbs := NewKBSet(i.kbs)
+	skipDrivers := false
 	if err := initDriverExclusion(); err != nil {
 		deck.ErrorfA("Error initializing driver exclusions:\n%v", err).With(eventID(cablib.EvtErrDriverExclusion)).Go()
+		if i.drivers {
+			return fmt.Errorf("error initializing driver exclusions: %w", err)
+		}
+		skipDrivers = true
 	}
 	excludes := excludedDrivers.get()
 outerLoop:
 	for _, u := range uc.Updates {
+		if shouldSkipDriverUpdate(skipDrivers, u) {
+			deck.InfofA("Skipping driver update %q because driver exclusions failed to load.", u.Title).With(eventID(cablib.EvtUpdateSkip)).Go()
+			continue
+		}
 		for _, e := range excludes {
 			t := time.Time{}
 			if e.DriverDateVer != "" {

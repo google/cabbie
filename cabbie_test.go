@@ -15,10 +15,14 @@
 package main
 
 import (
+	"golang.org/x/net/context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/cabbie/cablib"
+	"github.com/google/cabbie/enforcement"
 	"github.com/google/go-cmp/cmp"
 	"golang.org/x/sys/windows/registry"
 )
@@ -126,5 +130,116 @@ func TestSetRebootMetricClearsStaleRebootTime(t *testing.T) {
 	}
 	if !rt.IsZero() {
 		t.Errorf("cablib.RebootTime() = %v, want zero time after setRebootMetric with RebootRequired=false", rt)
+	}
+}
+
+func TestEnforce(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		getErr      error
+		installErr  error
+		hideErr     error
+		wantErr     bool
+		wantUnhide  bool
+		wantHideIDs int
+	}{
+		{
+			name:        "partial error applies required and hidden without unhiding",
+			getErr:      errors.New("insecure file"),
+			wantErr:     true,
+			wantUnhide:  false,
+			wantHideIDs: 1,
+		},
+		{
+			name:        "clean read runs unhide and aggregates hide error",
+			hideErr:     errors.New("hide failed"),
+			wantErr:     true,
+			wantUnhide:  true,
+			wantHideIDs: 1,
+		},
+		{
+			name:        "install error returns error and still hides updates",
+			installErr:  errors.New("install failed"),
+			wantErr:     true,
+			wantUnhide:  true,
+			wantHideIDs: 1,
+		},
+		{
+			name:        "clean read succeeds",
+			wantErr:     false,
+			wantUnhide:  true,
+			wantHideIDs: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var installed, hidden string
+			var hideIDs int
+			var unhideCalled bool
+
+			err := enforcer{
+				get: func() (enforcement.Enforcements, error) {
+					return enforcement.Enforcements{
+						Required:       []string{"4018073"},
+						Hidden:         []string{"5000001"},
+						HiddenUpdateID: []string{"22222222-2222-2222-2222-222222222222"},
+						Unhide:         []string{"9999999"},
+						UnhideUpdateID: []string{"11111111-1111-1111-1111-111111111111"},
+					}, tc.getErr
+				},
+				install: func(_ context.Context, kbs string) error {
+					installed = kbs
+					return tc.installErr
+				},
+				hide: func(kbs KBSet) error {
+					hidden = strings.Join(kbs.kbSlice, ",")
+					return tc.hideErr
+				},
+				hideID: func(ids []string) error {
+					hideIDs = len(ids)
+					return nil
+				},
+				unhide: func(_, _ updateSet) error {
+					unhideCalled = true
+					return nil
+				},
+			}.run(context.Background())
+
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("enforcer.run() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if installed != "4018073" {
+				t.Errorf("installed = %q, want 4018073", installed)
+			}
+			if hidden != "5000001" {
+				t.Errorf("hidden = %q, want 5000001", hidden)
+			}
+			if hideIDs != tc.wantHideIDs {
+				t.Errorf("hideIDs = %d, want %d", hideIDs, tc.wantHideIDs)
+			}
+			if unhideCalled != tc.wantUnhide {
+				t.Errorf("unhideCalled = %v, want %v", unhideCalled, tc.wantUnhide)
+			}
+		})
+	}
+}
+
+func TestInitDriverExclusionPreservesPriorOnError(t *testing.T) {
+	t.Cleanup(func() { excludedDrivers.set(nil) })
+
+	if err := initDriverExclusionWith(func() (enforcement.Enforcements, error) {
+		return enforcement.Enforcements{ExcludedDrivers: []enforcement.DriverExclude{{DriverClass: "existing"}}}, nil
+	}); err != nil {
+		t.Fatalf("initial initDriverExclusionWith failed: %v", err)
+	}
+
+	if err := initDriverExclusionWith(func() (enforcement.Enforcements, error) {
+		return enforcement.Enforcements{}, errors.New("insecure dir")
+	}); err == nil {
+		t.Fatal("initDriverExclusionWith() expected error, got nil")
+	}
+
+	got := excludedDrivers.get()
+	if len(got) != 1 || got[0].DriverClass != "existing" {
+		t.Errorf("excludedDrivers = %v, want preserved [{DriverClass: existing}]", got)
 	}
 }

@@ -111,7 +111,7 @@ func (d *driverExcludes) set(v []enforcement.DriverExclude) {
 func (d *driverExcludes) get() []enforcement.DriverExclude {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
-	return d.e
+	return append([]enforcement.DriverExclude(nil), d.e...)
 }
 
 func initTickers() tickers {
@@ -315,53 +315,83 @@ func setRebootMetric() {
 	}
 }
 
-func enforce() error {
-	ctx := context.Background()
-	updates, err := enforcement.Get()
-	if err != nil {
-		return fmt.Errorf("error retrieving required updates: %v", err)
-	}
-	if err := enforcedUpdateCount.Set(int64(len(updates.Required))); err != nil {
-		deck.ErrorfA("Error posting metric:\n%v", err).With(eventID(cablib.EvtErrMetricReport)).Go()
-	}
+type enforcer struct {
+	get     func() (enforcement.Enforcements, error)
+	install func(context.Context, string) error
+	hide    func(KBSet) error
+	hideID  func([]string) error
+	unhide  func(updateSet, updateSet) error
+}
+
+func (e enforcer) run(ctx context.Context) error {
+	updates, err := e.get()
 	var failures error
+	if err != nil {
+		failures = errors.Join(failures, fmt.Errorf("error retrieving required updates: %v", err))
+	}
+	if mErr := enforcedUpdateCount.Set(int64(len(updates.Required))); mErr != nil {
+		deck.ErrorfA("Error posting metric:\n%v", mErr).With(eventID(cablib.EvtErrMetricReport)).Go()
+	}
 	if len(updates.Required) > 0 {
-		i := installCmd{kbs: strings.Join(updates.Required, ",")}
-		if err := i.installUpdates(ctx); err != nil {
-			failures = fmt.Errorf("error enforcing required updates: %v", err)
-			deck.ErrorA(failures).With(eventID(cablib.EvtErrInstallFailure)).Go()
+		if iErr := e.install(ctx, strings.Join(updates.Required, ",")); iErr != nil {
+			instErr := fmt.Errorf("error enforcing required updates: %v", iErr)
+			failures = errors.Join(failures, instErr)
+			deck.ErrorA(instErr).With(eventID(cablib.EvtErrInstallFailure)).Go()
 		}
 	}
 	if len(updates.Conflicts) > 0 {
 		deck.ErrorfA("Ignoring unhide enforcement for updates that are also explicitly hidden: %v", updates.Conflicts).With(eventID(cablib.EvtErrEnforcement)).Go()
 	}
 	if len(updates.Unhide) > 0 || len(updates.UnhideUpdateID) > 0 {
-		want := updateSet{kbs: NewKBSetFromSlice(updates.Unhide), uuids: updates.UnhideUpdateID}
-		hidden := updateSet{kbs: NewKBSetFromSlice(updates.Hidden), uuids: updates.HiddenUpdateID}
-		if err := unhide(want, hidden); err != nil {
-			failures = fmt.Errorf("error unhiding updates: %v", err)
-			deck.ErrorA(failures).With(eventID(cablib.EvtErrUnhide)).Go()
+		if err != nil {
+			deck.WarningfA("Skipping unhide enforcement due to enforcement read errors: %v", err).With(eventID(cablib.EvtErrEnforcement)).Go()
+		} else {
+			want := updateSet{kbs: NewKBSetFromSlice(updates.Unhide), uuids: updates.UnhideUpdateID}
+			hidden := updateSet{kbs: NewKBSetFromSlice(updates.Hidden), uuids: updates.HiddenUpdateID}
+			if uErr := e.unhide(want, hidden); uErr != nil {
+				unhideErr := fmt.Errorf("error unhiding updates: %v", uErr)
+				failures = errors.Join(failures, unhideErr)
+				deck.ErrorA(unhideErr).With(eventID(cablib.EvtErrUnhide)).Go()
+			}
 		}
 	}
 	if len(updates.Hidden) > 0 {
-		if err := hide(NewKBSetFromSlice(updates.Hidden)); err != nil {
-			failures = fmt.Errorf("error hiding updates: %v", err)
-			deck.ErrorA(failures).With(eventID(cablib.EvtErrHide)).Go()
+		if hErr := e.hide(NewKBSetFromSlice(updates.Hidden)); hErr != nil {
+			hideErr := fmt.Errorf("error hiding updates: %v", hErr)
+			failures = errors.Join(failures, hideErr)
+			deck.ErrorA(hideErr).With(eventID(cablib.EvtErrHide)).Go()
 		}
 	}
 	if len(updates.HiddenUpdateID) > 0 {
-		if err := hideByUpdateID(updates.HiddenUpdateID); err != nil {
-			failures = fmt.Errorf("error hiding updates by update ID: %v", err)
-			deck.ErrorA(failures).With(eventID(cablib.EvtErrHide)).Go()
+		if hErr := e.hideID(updates.HiddenUpdateID); hErr != nil {
+			hideErr := fmt.Errorf("error hiding updates by update ID: %v", hErr)
+			failures = errors.Join(failures, hideErr)
+			deck.ErrorA(hideErr).With(eventID(cablib.EvtErrHide)).Go()
 		}
 	}
 	return failures
 }
 
+func enforce() error {
+	return enforcer{
+		get: enforcement.Get,
+		install: func(ctx context.Context, kbs string) error {
+			return (&installCmd{kbs: kbs}).installUpdates(ctx)
+		},
+		hide:   hide,
+		hideID: hideByUpdateID,
+		unhide: unhide,
+	}.run(context.Background())
+}
+
 func initDriverExclusion() error {
-	updates, err := enforcement.Get()
+	return initDriverExclusionWith(enforcement.Get)
+}
+
+func initDriverExclusionWith(getFn func() (enforcement.Enforcements, error)) error {
+	updates, err := getFn()
 	if err != nil {
-		return fmt.Errorf("error retrieving required updates: %v", err)
+		return fmt.Errorf("error retrieving required updates: %w", err)
 	}
 	excludedDrivers.set(updates.ExcludedDrivers)
 	return nil
@@ -389,7 +419,7 @@ func runMainLoop() error {
 	enforcedFile := make(chan string)
 	go func() {
 		for {
-			if err := enforcement.Watcher(enforcedFile); err == nil {
+			if err := enforcement.Watcher(enforcedFile); err != nil {
 				deck.ErrorfA("failed to initialize enforcement config watcher; relying on default enforcement schedule: %v", err).With(eventID(cablib.EvtErrEnforcement)).Go()
 			}
 			if err := enforcementWatcherFailures.Increment(); err != nil {

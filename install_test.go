@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/cabbie/search"
+	"github.com/google/cabbie/updates"
 	"github.com/google/go-cmp/cmp"
 )
 
@@ -87,5 +88,26 @@ func TestGetCriteria(t *testing.T) {
 		if diff := cmp.Diff(tt.outRequiredCat, orc); diff != "" {
 			t.Errorf("TestGetCriteria(%v) returned diff (-want +got):\n%s", tt.outRequiredCat, diff)
 		}
+	}
+}
+
+func TestShouldSkipDriverUpdate(t *testing.T) {
+	tests := []struct {
+		name        string
+		skipDrivers bool
+		update      *updates.Update
+		want        bool
+	}{
+		{name: "skip_disabled", skipDrivers: false, update: &updates.Update{DriverClass: "Net"}, want: false},
+		{name: "security_update", skipDrivers: true, update: &updates.Update{Categories: []updates.Category{{Name: "Security Updates"}}}, want: false},
+		{name: "driver_class", skipDrivers: true, update: &updates.Update{DriverClass: "Display"}, want: true},
+		{name: "drivers_category", skipDrivers: true, update: &updates.Update{Categories: []updates.Category{{Name: "Drivers"}}}, want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldSkipDriverUpdate(tc.skipDrivers, tc.update); got != tc.want {
+				t.Errorf("shouldSkipDriverUpdate(%v, %+v) = %v, want %v", tc.skipDrivers, tc.update, got, tc.want)
+			}
+		})
 	}
 }
