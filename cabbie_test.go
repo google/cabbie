@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"flag"
 	"github.com/google/cabbie/cablib"
 	"github.com/google/cabbie/enforcement"
 	"github.com/google/go-cmp/cmp"
@@ -241,5 +242,98 @@ func TestInitDriverExclusionPreservesPriorOnError(t *testing.T) {
 	got := excludedDrivers.get()
 	if len(got) != 1 || got[0].DriverClass != "existing" {
 		t.Errorf("excludedDrivers = %v, want preserved [{DriverClass: existing}]", got)
+	}
+}
+
+func TestVersionString(t *testing.T) {
+	tests := []struct {
+		desc    string
+		version string
+		want    string
+	}{
+		{desc: "unstamped", version: "dev", want: "dev"},
+		{desc: "stamped", version: "1.1.0", want: "1.1.0"},
+		{desc: "prerelease", version: "1.2.0-rc1", want: "1.2.0-rc1"},
+		{desc: "surrounding_space", version: " 1.1.0\n", want: "1.1.0"},
+		{desc: "empty", version: "", want: "dev"},
+		{desc: "whitespace", version: " \t\r\n", want: "dev"},
+	}
+	orig := version
+	t.Cleanup(func() { version = orig })
+	for _, tc := range tests {
+		t.Run(tc.desc, func(t *testing.T) {
+			version = tc.version
+			if got := versionString(); got != tc.want {
+				t.Errorf("versionString() with version %q = %q, want %q", tc.version, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegisterVersionFlag(t *testing.T) {
+	fs := flag.NewFlagSet("cabbie", flag.ContinueOnError)
+	registerVersionFlag(fs)
+	f := fs.Lookup("version")
+	if f == nil {
+		t.Fatal("registerVersionFlag(fs) did not register -version")
+	}
+	if got := f.DefValue; got != "false" {
+		t.Errorf("registerVersionFlag(fs) registered -version with default %q, want %q", got, "false")
+	}
+}
+
+func TestIsVersionRequested(t *testing.T) {
+	tests := []struct {
+		desc string
+		// preregister registers a boolean -version first, as some linked
+		// libraries do; registerVersionFlag must reuse it without panicking.
+		preregister bool
+		args        []string
+		want        bool
+	}{
+		{desc: "unset", want: false},
+		{desc: "single_dash", args: []string{"-version"}, want: true},
+		{desc: "double_dash", args: []string{"--version"}, want: true},
+		{desc: "explicit_true", args: []string{"--version=true"}, want: true},
+		{desc: "explicit_false", args: []string{"--version=false"}, want: false},
+		{desc: "other_flag", args: []string{"-debug"}, want: false},
+		{desc: "after_subcommand", args: []string{"list", "-version"}, want: false},
+		{desc: "preregistered_unset", preregister: true, want: false},
+		{desc: "preregistered_set", preregister: true, args: []string{"-version"}, want: true},
+		{desc: "preregistered_explicit_false", preregister: true, args: []string{"--version=false"}, want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.desc, func(t *testing.T) {
+			fs := flag.NewFlagSet("cabbie", flag.ContinueOnError)
+			fs.Bool("debug", false, "Run in debug mode")
+			if tc.preregister {
+				fs.Bool("version", false, "Print version and build info and exit")
+			}
+			registerVersionFlag(fs)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatalf("fs.Parse(%q) failed: %v", tc.args, err)
+			}
+			if got := isVersionRequested(fs); got != tc.want {
+				t.Errorf("isVersionRequested(fs) after parsing %q (preregister %t) = %t, want %t", tc.args, tc.preregister, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsVersionRequestedNoFlag(t *testing.T) {
+	fs := flag.NewFlagSet("cabbie", flag.ContinueOnError)
+	if isVersionRequested(fs) {
+		t.Error("isVersionRequested(fs) without a -version flag = true, want false")
+	}
+}
+
+func TestIsVersionRequestedNonBoolFlag(t *testing.T) {
+	fs := flag.NewFlagSet("cabbie", flag.ContinueOnError)
+	fs.String("version", "", "A non-boolean flag of the same name")
+	if err := fs.Parse([]string{"-version=1.2.3"}); err != nil {
+		t.Fatalf("fs.Parse(-version=1.2.3) failed: %v", err)
+	}
+	if isVersionRequested(fs) {
+		t.Error("isVersionRequested(fs) with a string -version of \"1.2.3\" = true, want false")
 	}
 }
