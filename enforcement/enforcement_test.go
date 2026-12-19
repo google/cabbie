@@ -17,8 +17,8 @@
 package enforcement
 
 import (
-	"golang.org/x/net/context"
 	"errors"
+	"golang.org/x/net/context"
 	"os"
 	"path/filepath"
 	"runtime"

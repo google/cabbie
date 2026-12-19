@@ -19,21 +19,21 @@ package enforcement
 
 import (
 	"bytes"
-	"golang.org/x/net/context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/net/context"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/google/cabbie/cablib"
-	"github.com/google/deck/backends/eventlog"
 	"github.com/google/deck"
-	"gopkg.in/fsnotify.v1"
+	"github.com/google/deck/backends/eventlog"
 	"golang.org/x/sys/windows"
+	"gopkg.in/fsnotify.v1"
 )
 
 var (

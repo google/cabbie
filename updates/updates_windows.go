@@ -22,10 +22,10 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/google/cabbie/cablib"
-	"github.com/google/cabbie/errors"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
+	"github.com/google/cabbie/cablib"
+	"github.com/google/cabbie/errors"
 )
 
 // New expands an IUpdate object into a usable go struct.

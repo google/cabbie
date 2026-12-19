@@ -346,7 +346,7 @@ func (ue UpdateError) ErrorDesc() string {
 	}
 }
 
-//ErrorName converts the hex error code into the error name.
+// ErrorName converts the hex error code into the error name.
 func (ue UpdateError) ErrorName() string {
 	switch ue {
 	case SUCCESS:

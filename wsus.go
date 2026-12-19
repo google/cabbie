@@ -14,8 +14,8 @@
 package main
 
 import (
-	"golang.org/x/net/context"
 	"fmt"
+	"golang.org/x/net/context"
 	"net"
 	"os"
 	"path/filepath"
@@ -26,9 +26,9 @@ import (
 	"github.com/google/cabbie/cablib"
 	"github.com/google/cabbie/wsus"
 	"github.com/google/deck"
-	"golang.org/x/sys/windows/registry"
-	"github.com/google/subcommands"
 	"github.com/google/glazier/go/helpers"
+	"github.com/google/subcommands"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (

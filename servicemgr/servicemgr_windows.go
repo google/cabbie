@@ -18,8 +18,8 @@
 package servicemgr
 
 import (
-	"github.com/google/cabbie/cablib"
 	"github.com/go-ole/go-ole/oleutil"
+	"github.com/google/cabbie/cablib"
 )
 
 // InitMgrService creates an update service manager object.

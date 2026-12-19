@@ -22,9 +22,9 @@ package session
 import (
 	"fmt"
 
-	"github.com/google/cabbie/cablib"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
+	"github.com/google/cabbie/cablib"
 )
 
 // New creates an update session object.

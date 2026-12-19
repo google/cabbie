@@ -1,33 +1,365 @@
-name: release
+name: Release
+
+# Builds cabbie.exe for Windows x64 and ARM64 and publishes a GitHub release
+# with, per architecture, a zip of cabbie.exe with its licence notices, plus
+# SHA256SUMS of those zips, and attests the build provenance of every file.
+# The version and release notes come from the first "## X.Y.Z" section of
+# CHANGELOG.md; a version with a pre-release suffix, such as 1.2.0-rc1, is
+# published as a pre-release. See "Release builds" in README.md.
+#
+# To add an architecture, update this description, the build and smoke-test
+# matrices and the release job's file list here, the TARGET_GOARCH check in
+# update_third_party_licenses.sh and its test in releasetest, the linux job in
+# go_tests.yml, and "Release builds" in README.md.
 
 on:
+  workflow_dispatch:
   push:
-    # Only create artifacts when there is a semantic-versioned release on GitHub (ex: v1.0.1)
-    tags:
-      - 'v*'
+    tags: [ 'v*' ]
 
 permissions:
-  contents: write
+  contents: read
+
+# Runs for the same ref don't overlap: GitHub keeps at most one pending run per
+# group, so a newer run replaces a pending one, which must then be re-run by
+# hand. Runs for different refs build in parallel, and the release job
+# serializes publishing of each version on its own.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  goreleaser:
+
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      notes: ${{ steps.version.outputs.notes }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: 'go.mod'
+    - name: Read version and release notes from CHANGELOG.md
+      id: version
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        # A run started by hand creates the tag, so it must run on the
+        # default branch.
+        if [[ $EVENT_NAME == workflow_dispatch && $GITHUB_REF != "refs/heads/$DEFAULT_BRANCH" ]]; then
+          echo "Start the release workflow from $DEFAULT_BRANCH, not $GITHUB_REF" >&2
+          exit 1
+        fi
+        # releasetest/release_test.go mirrors the commands that read the
+        # version and release notes and fails if this file no longer contains
+        # them; change both together.
+        version=$(awk '/^## / { print substr($0, 4); exit }' CHANGELOG.md)
+        if [[ ! $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "Unexpected version '$version' in the first '## ' heading of CHANGELOG.md" >&2
+          exit 1
+        fi
+        notes=$(awk '/^## / { if (seen) exit; seen = 1; next } seen' CHANGELOG.md | sed -e '/[^[:space:]]/,$!d')
+        if [[ -z ${notes//[[:space:]]/} ]]; then
+          echo "The CHANGELOG.md section for $version has no release notes" >&2
+          exit 1
+        fi
+        tag="v$version"
+        if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "$tag" ]]; then
+          echo "Tag $GITHUB_REF_NAME does not match CHANGELOG.md version $tag" >&2
+          exit 1
+        fi
+        # Go module versions v2+ require a matching /vN suffix in go.mod;
+        # publishing a v2.x tag from a module without it makes that version
+        # permanently invalid on proxy.golang.org.
+        module_path=$(awk '$1 == "module" { gsub(/\r$/, "", $2); print $2; exit }' go.mod)
+        if [[ -z $module_path ]]; then
+          echo "No module directive found in go.mod" >&2
+          exit 1
+        fi
+        major=$((10#${version%%.*}))
+        if (( major >= 2 )); then
+          if [[ $module_path != */v$major ]]; then
+            echo "go.mod module '$module_path' does not end with /v$major for release $tag" >&2
+            exit 1
+          fi
+        elif [[ $module_path =~ /v[0-9]+$ ]]; then
+          echo "go.mod module '$module_path' must not have a /vN suffix for release $tag" >&2
+          exit 1
+        fi
+        # Fail early if the tag already points to another commit; the release
+        # job, which has no checkout, repeats this check before publishing.
+        # The peeled ^{} line, if any, is the commit of an annotated tag.
+        refs=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" "refs/tags/$tag^{}")
+        tag_sha=$(awk -v t="refs/tags/$tag^{}" '$2 == t { print $1 }' <<<"$refs")
+        if [[ -z $tag_sha ]]; then
+          tag_sha=$(awk '{ print $1 }' <<<"$refs")
+        fi
+        if [[ -n $tag_sha && $tag_sha != "$GITHUB_SHA" ]]; then
+          echo "$tag points to $tag_sha, not $GITHUB_SHA" >&2
+          exit 1
+        fi
+        prerelease=false
+        if [[ $version == *-* ]]; then
+          prerelease=true
+        fi
+        delimiter="notes_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        {
+          echo "version=$version"
+          echo "prerelease=$prerelease"
+          echo "notes<<$delimiter"
+          printf '%s\n' "$notes"
+          echo "$delimiter"
+        } >> "$GITHUB_OUTPUT"
 
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: latest
-          args: release --rm-dist -f .goreleaser.yml
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # The checks in go_tests.yml, so a release is only built from a commit whose
+  # tests pass on Linux and Windows.
+  test:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go_tests.yml
+
+  build:
+    needs: [ version, test ]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+        - { label: x64, goarch: amd64 }
+        - { label: arm64, goarch: arm64 }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      LABEL: ${{ matrix.label }}
+      TARGET_GOARCH: ${{ matrix.goarch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      with:
+        go-version-file: 'go.mod'
+        cache: false
+
+    # Some modules keep per-architecture licence copies, so generate the
+    # notices for the architecture being built (update_third_party_licenses.sh
+    # reads TARGET_GOARCH).
+    - name: Generate licence notices
+      run: ./update_third_party_licenses.sh
+
+    - name: Build cabbie.exe
+      run: |
+        CGO_ENABLED=0 GOOS=windows GOARCH="$TARGET_GOARCH" \
+          go build -trimpath -ldflags "-X main.version=$VERSION" -o cabbie.exe .
+
+    - name: Check the build
+      run: |
+        go version -m cabbie.exe | tee buildinfo.txt
+        grep -q "GOOS=windows" buildinfo.txt
+        grep -q "GOARCH=$TARGET_GOARCH" buildinfo.txt
+        # -trimpath leaves -ldflags out of the build info, so the smoke-test
+        # job checks the stamped version by running cabbie.exe -version.
+        if [[ -z $(find THIRD_PARTY_LICENSES -type f) ]]; then
+          echo "THIRD_PARTY_LICENSES is empty" >&2
+          exit 1
+        fi
+
+    # The repository's LICENSE ships as LICENSE.txt so it opens on Windows.
+    - name: Stage release files
+      run: |
+        mkdir -p portable dist
+        cp cabbie.exe portable/
+        cp LICENSE portable/LICENSE.txt
+        cp -r THIRD_PARTY_LICENSES portable/
+        (cd portable && zip -q -r -X "../dist/cabbie-$VERSION-windows-$LABEL.zip" .)
+        ls -l dist
+
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: release-${{ matrix.label }}
+        path: dist/*
+        if-no-files-found: error
+
+  # Runs each zip's cabbie.exe on a fresh runner of its architecture.
+  smoke-test:
+    needs: [ version, build ]
+    strategy:
+      matrix:
+        include:
+        - { label: x64, runner: windows-latest, pe_machine: '8664' }
+        - { label: arm64, runner: windows-11-arm, pe_machine: 'AA64' }
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      LABEL: ${{ matrix.label }}
+      PE_MACHINE: ${{ matrix.pe_machine }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: release-${{ matrix.label }}
+        path: dist
+
+    - name: Check the zip
+      run: |
+        Expand-Archive -LiteralPath "dist\cabbie-$env:VERSION-windows-$env:LABEL.zip" -DestinationPath portable
+        foreach ($name in 'cabbie.exe', 'LICENSE.txt', 'THIRD_PARTY_LICENSES') {
+          if (-not (Test-Path -LiteralPath (Join-Path portable $name))) { throw "$name is missing from the zip" }
+        }
+        if (-not (Get-ChildItem -LiteralPath portable\THIRD_PARTY_LICENSES -Recurse -File)) { throw 'THIRD_PARTY_LICENSES is empty' }
+
+    # Make sure the runner runs the binary natively, not under emulation.
+    - name: Check the architecture
+      run: |
+        $bytes = [IO.File]::ReadAllBytes((Resolve-Path portable\cabbie.exe))
+        $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+        if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550) { throw 'cabbie.exe has no PE signature' }
+        $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+        $want = [Convert]::ToUInt16($env:PE_MACHINE, 16)
+        if ($machine -ne $want) { throw ('cabbie.exe machine type is 0x{0:X4}, want 0x{1:X4}' -f $machine, $want) }
+
+    - name: Check the version
+      run: |
+        $out = (& .\portable\cabbie.exe --version) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw "cabbie.exe --version exited with $LASTEXITCODE" }
+        Write-Host $out
+        if ($out -ne "Cabbie version: $env:VERSION") { throw "cabbie.exe --version printed '$out'" }
+
+  release:
+    needs: [ version, build, smoke-test ]
+    runs-on: ubuntu-latest
+    # Publish each version one run at a time, so a tag push and a manual run
+    # can't race to publish the same release.
+    concurrency:
+      group: release-publish-${{ needs.version.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      # For the build provenance attestation: id-token to get a signing
+      # certificate, attestations to store the attestation.
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
+      NOTES: ${{ needs.version.outputs.notes }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        pattern: release-*
+        merge-multiple: true
+        path: dist
+
+    - name: Check the release files
+      working-directory: dist
+      run: |
+        files=(
+          "cabbie-$VERSION-windows-x64.zip"
+          "cabbie-$VERSION-windows-arm64.zip"
+        )
+        want=$(printf '%s\n' "${files[@]}" | sort)
+        got=$(ls -1 | sort)
+        if [[ $got != "$want" ]]; then
+          printf 'Unexpected release files:\n%s\nwant:\n%s\n' "$got" "$want" >&2
+          exit 1
+        fi
+        sha256sum -- "${files[@]}" > SHA256SUMS
+
+    # Signs a SLSA build provenance attestation for every release file, so
+    # users can check with 'gh attestation verify' that a file was built by
+    # this workflow from this repository, not just that it matches SHA256SUMS.
+    - name: Attest build provenance
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-path: |
+          dist/*.zip
+          dist/SHA256SUMS
+
+    - name: Publish release
+      working-directory: dist
+      run: |
+        tag="v$VERSION"
+        # Never publish a release whose tag points to another commit, as a
+        # manual run on an older commit could. The version job runs the same
+        # check early; this job checks again before it creates the draft and
+        # right before it publishes, since publishing attaches the release to
+        # whatever commit the tag names then. git ls-remote fails on any error
+        # and prints nothing for a missing tag; the peeled ^{} line, if any, is
+        # the commit of an annotated tag.
+        check_tag() {
+          local refs tag_sha
+          refs=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" "refs/tags/$tag^{}")
+          tag_sha=$(awk -v t="refs/tags/$tag^{}" '$2 == t { print $1 }' <<<"$refs")
+          if [[ -z $tag_sha ]]; then
+            tag_sha=$(awk '{ print $1 }' <<<"$refs")
+          fi
+          if [[ -n $tag_sha && $tag_sha != "$GITHUB_SHA" ]]; then
+            echo "$tag points to $tag_sha, not $GITHUB_SHA; not publishing" >&2
+            exit 1
+          fi
+        }
+        check_tag
+        files=(*.zip SHA256SUMS)
+        notes_file="$RUNNER_TEMP/release-notes.md"
+        {
+          printf 'Cabbie %s for Windows x64 and ARM64, built from %s. See "Release builds" in README.md for the files and how to verify them.\n\n' "$VERSION" "$GITHUB_SHA"
+          printf '## Changes\n\n%s\n' "$NOTES"
+        } > "$notes_file"
+        # Create the release as a draft, upload its files, then publish it.
+        # A draft for this commit, left by a failed run, is completed with
+        # this run's files and notes; a draft that targets anything else is
+        # replaced, since a draft's tag only exists once it is published. A
+        # published release is never changed, so its files and checksums stay
+        # as first published.
+        err="$RUNNER_TEMP/release-view.err"
+        create=true
+        if view=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets 2>"$err"); then
+          if [[ $(jq -r .isDraft <<<"$view") != true ]]; then
+            echo "Release $tag is already published; not replacing its files" >&2
+            exit 1
+          fi
+          target=$(jq -r .targetCommitish <<<"$view")
+          if [[ $target == "$GITHUB_SHA" ]]; then
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber -- "${files[@]}"
+            # Drop files an earlier run uploaded that this run doesn't publish.
+            while IFS= read -r name; do
+              if [[ -n $name && ! " ${files[*]} " =~ " $name " ]]; then
+                gh release delete-asset "$tag" "$name" --repo "$GITHUB_REPOSITORY" --yes
+              fi
+            done < <(jq -r '.assets[].name' <<<"$view")
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "Cabbie $VERSION" --notes-file "$notes_file" --prerelease="$PRERELEASE"
+            create=false
+          else
+            echo "Replacing the draft release $tag, which targets $target, not $GITHUB_SHA"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+        # gh release view exits 1 with "release not found" when the tag has no
+        # release or draft; any other error stops the run.
+        elif ! grep -q 'release not found' "$err"; then
+          cat "$err" >&2
+          exit 1
+        fi
+        if [[ $create == true ]]; then
+          flags=(--draft)
+          if [[ $PRERELEASE == true ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Cabbie $VERSION" --notes-file "$notes_file" "${flags[@]}" -- "${files[@]}"
+        fi
+        check_tag
+        gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

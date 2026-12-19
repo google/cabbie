@@ -28,8 +28,8 @@ import (
 	"unsafe"
 
 	"github.com/google/cabbie/cablib"
-	"github.com/google/deck/backends/eventlog"
 	"github.com/google/deck"
+	"github.com/google/deck/backends/eventlog"
 	"golang.org/x/sys/windows"
 )
 
