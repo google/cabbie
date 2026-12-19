@@ -13,23 +13,80 @@
 # limitations under the License.
 
 name: Go Tests
-on: [push, pull_request]
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  schedule:
+    - cron: '0 0 * * 0' # weekly
+  # Lets release.yml run these checks before it builds a release.
+  workflow_call:
 permissions:
   contents: read
+
+# Required status checks match the job IDs below, so keep the IDs as they are
+# and don't give these jobs a name: or a matrix.
 jobs:
   go_tests:
     runs-on: windows-latest
     steps:
       - name: Check out code into the Go module directory
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version: 1.25.x
+          go-version-file: 'go.mod'
 
       - name: Run vet
         run: go vet ./...
 
+      - name: Build
+        run: go build -v ./...
+
       - name: Test
         run: go test -v ./...
+
+  linux:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out code into the Go module directory
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Vet and build for Windows x64 and ARM64
+        run: |
+          for arch in amd64 arm64; do
+            echo "::group::windows/$arch"
+            GOOS=windows GOARCH=$arch go vet ./...
+            GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -o /dev/null .
+            echo "::endgroup::"
+          done
+
+      # The root package only builds for Windows; these packages also build
+      # on Linux.
+      - name: Test
+        run: go test -v -race ./errors/... ./releasetest/...
+
+      - name: Generate licence notices for x64 and ARM64
+        run: |
+          for arch in amd64 arm64; do
+            out="$RUNNER_TEMP/licenses-$arch"
+            TARGET_GOARCH=$arch ./update_third_party_licenses.sh "$out"
+            if [[ -z $(find "$out" -type f) ]]; then
+              echo "No licence notices generated for $arch" >&2
+              exit 1
+            fi
+          done
