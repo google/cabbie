@@ -19,12 +19,13 @@
 package main
 
 import (
-	"golang.org/x/net/context"
 	"errors"
 	"fmt"
+	"golang.org/x/net/context"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,21 +33,53 @@ import (
 	"golang.org/x/sys/windows"
 
 	"flag"
-	"github.com/google/cabbie/metrics"
-	"github.com/google/cabbie/notification"
+	"github.com/google/aukera/client"
 	"github.com/google/cabbie/cablib"
 	"github.com/google/cabbie/enforcement"
+	"github.com/google/cabbie/metrics"
+	"github.com/google/cabbie/notification"
 	"github.com/google/cabbie/servicemgr"
+	"github.com/google/deck"
 	"github.com/google/deck/backends/eventlog"
 	"github.com/google/deck/backends/logger"
-	"github.com/google/deck"
-	"github.com/google/aukera/client"
+	"github.com/google/subcommands"
 	"github.com/scjalliance/comshim"
 	"golang.org/x/sys/windows/registry"
-	"golang.org/x/sys/windows/svc/debug"
 	"golang.org/x/sys/windows/svc"
-	"github.com/google/subcommands"
+	"golang.org/x/sys/windows/svc/debug"
 )
+
+// version is the Cabbie release version, set at link time with
+// -ldflags "-X main.version=<version>".
+var version = "dev"
+
+// versionString returns the stamped version, or "dev" if none was stamped.
+func versionString() string {
+	if v := strings.TrimSpace(version); v != "" {
+		return v
+	}
+	return "dev"
+}
+
+// registerVersionFlag adds the -version flag to fs. Some build environments
+// link libraries that already register a boolean -version flag on the default
+// flag set, so the flag is only added when no flag of that name exists;
+// isVersionRequested reads either one.
+func registerVersionFlag(fs *flag.FlagSet) {
+	if fs.Lookup("version") == nil {
+		fs.Bool("version", false, "Print the Cabbie version and exit")
+	}
+}
+
+// isVersionRequested reports whether -version was set to true on fs.
+func isVersionRequested(fs *flag.FlagSet) bool {
+	f := fs.Lookup("version")
+	if f == nil {
+		return false
+	}
+	b, err := strconv.ParseBool(f.Value.String())
+	return err == nil && b
+}
 
 var (
 	runInDebug        = flag.Bool("debug", false, "Run in debug mode")
@@ -673,7 +706,16 @@ func lowerProcessPriority() error {
 }
 
 func main() {
+	registerVersionFlag(flag.CommandLine)
 	flag.Parse()
+
+	// Answer -version before touching the Event Log, registry, services or COM,
+	// so it works on any machine without administrator rights.
+	if isVersionRequested(flag.CommandLine) {
+		fmt.Println("Cabbie version:", versionString())
+		os.Exit(0)
+	}
+
 	var err error
 
 	if !*runNormalPriority {

@@ -14,8 +14,8 @@
 package main
 
 import (
-	"golang.org/x/net/context"
 	"fmt"
+	"golang.org/x/net/context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,8 +27,8 @@ import (
 	"github.com/google/cabbie/updatecollection"
 	"github.com/google/cabbie/updates"
 	"github.com/google/deck"
-	"github.com/google/subcommands"
 	"github.com/google/glazier/go/helpers"
+	"github.com/google/subcommands"
 )
 
 const (

@@ -14,8 +14,8 @@
 package main
 
 import (
-	"golang.org/x/net/context"
 	"fmt"
+	"golang.org/x/net/context"
 	"os"
 	"path/filepath"
 	"strings"
