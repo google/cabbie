@@ -19,10 +19,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/cabbie/session"
-	"github.com/google/cabbie/updatecollection"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
+	"github.com/google/cabbie/session"
+	"github.com/google/cabbie/updatecollection"
 )
 
 // Downloader represents an update download interface.

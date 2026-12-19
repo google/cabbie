@@ -20,11 +20,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 	"github.com/google/cabbie/errors"
 	"github.com/google/cabbie/session"
 	"github.com/google/cabbie/updatecollection"
-	"github.com/go-ole/go-ole"
-	"github.com/go-ole/go-ole/oleutil"
 )
 
 var (

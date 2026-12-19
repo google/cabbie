@@ -21,6 +21,8 @@ package search
 import (
 	"fmt"
 
+	"github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 	"github.com/google/cabbie/cablib"
 	"github.com/google/cabbie/errors"
 	"github.com/google/cabbie/servicemgr"
@@ -29,8 +31,6 @@ import (
 	"github.com/google/cabbie/updates"
 	"github.com/google/cabbie/wsus"
 	"golang.org/x/sys/windows/registry"
-	"github.com/go-ole/go-ole"
-	"github.com/go-ole/go-ole/oleutil"
 )
 
 func (s *Searcher) configureRegistry() error {

@@ -23,7 +23,7 @@ import (
 // ServiceID indicates which update source is being scanned. More info and common
 // ServiceIDs can be found here:
 //
-//   https://docs.microsoft.com/en-us/windows/deployment/update/how-windows-update-works
+//	https://docs.microsoft.com/en-us/windows/deployment/update/how-windows-update-works
 type ServiceID string
 
 // ServiceManager describes an update service manager COM object.
