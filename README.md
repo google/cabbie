@@ -1,7 +1,7 @@
 # Cabbie
 
 [![Go Tests](https://github.com/google/cabbie/workflows/Go%20Tests/badge.svg)](https://github.com/google/cabbie/actions?query=workflow%3A%22Go+Tests%22)
-[![release](https://github.com/google/cabbie/actions/workflows/release.yml/badge.svg)](https://github.com/google/cabbie/actions/workflows/release.yml)
+[![Release](https://github.com/google/cabbie/actions/workflows/release.yml/badge.svg)](https://github.com/google/cabbie/actions/workflows/release.yml)
 
 ## Overview
 
@@ -16,13 +16,49 @@ Similarly, `cabbie flags` will show available flags.
 
 ## Getting Started
 
-Pre-compiled binaries are available as [release assets](https://github.com/google/cabbie/releases).
+Pre-compiled binaries for Windows x64 and ARM64 are available as
+[release assets](https://github.com/google/cabbie/releases): download
+`cabbie-VERSION-windows-x64.zip` or `cabbie-VERSION-windows-arm64.zip` and
+extract `cabbie.exe`. See [Release builds](#release-builds) for how to verify
+them. `cabbie.exe -version` prints the version.
 
 Building Cabbie manually:
 
-1. Clone the repository
-1. Install any missing imports with `go get -u`
-1. Run `go build C:\Path\to\cabbie\src`
+1.  Install [Go](https://go.dev/dl/) and clone the repository.
+1.  From the repository root, run `go build -o cabbie.exe .` on Windows, or
+    cross-compile with `GOOS=windows GOARCH=amd64 go build -o cabbie.exe .` (use
+    `GOARCH=arm64` for ARM64).
+
+## Release builds
+
+The Release workflow (`.github/workflows/release.yml`) runs when a `v*` tag is
+pushed, or when started by hand on the default branch, in which case it creates
+the tag at the commit it ran on. The version comes from the first `## X.Y.Z`
+heading in `CHANGELOG.md`, and the text under that heading becomes the release
+notes. The tag must be `v` followed by that version (`v1.1.0` for `## 1.1.0`),
+and a version with a pre-release suffix, such as `1.2.0-rc1`, is published as a
+pre-release. For major version 2 and above, the module path in `go.mod` must end
+with `/vN` matching the major version; otherwise the workflow stops before
+building anything. After the tests pass on Linux and Windows and each build has
+run on a fresh Windows x64 and ARM64 machine, it publishes:
+
+*   `cabbie-VERSION-windows-x64.zip` and `cabbie-VERSION-windows-arm64.zip`:
+    `cabbie.exe` with `LICENSE.txt` and the licence notices of its dependencies
+    in `THIRD_PARTY_LICENSES`.
+*   `SHA256SUMS`: SHA-256 checksums of the zips.
+
+Each of these files also has a signed build provenance attestation, which shows
+that it was built by the Release workflow of this repository and from which
+commit. To check a downloaded file, use the GitHub CLI:
+
+```
+gh attestation verify cabbie-VERSION-windows-x64.zip -R google/cabbie
+```
+
+The release is created as a draft, its files are uploaded, and then it is
+published. The workflow refuses to publish if the tag points to a different
+commit, and it never replaces the files of a published release; to fix a
+release, publish a new version.
 
 ## Configuration Options
 
@@ -175,7 +211,8 @@ management.
 
 The basic steps to install the Cabbie service:
 
-1.  Compile the Cabbie binary using `go build C:\Path\to\cabbie\src`.
+1.  Build `cabbie.exe` as described in [Getting Started](#getting-started), or
+    download it from a release.
 2.  Copy the built `cabbie.exe` binary to the folder `C:\Program
     Files\Google\Cabbie`.
 3.  From that folder, run `.\cabbie.exe service --install`
