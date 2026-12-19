@@ -14,20 +14,20 @@
 package main
 
 import (
-	"golang.org/x/net/context"
 	"errors"
 	"fmt"
+	"golang.org/x/net/context"
 	"os"
 	"path/filepath"
 	"time"
 
 	"flag"
-	"github.com/google/cabbie/notification"
 	"github.com/google/cabbie/cablib"
-	"github.com/google/deck/backends/eventlog"
+	"github.com/google/cabbie/notification"
 	"github.com/google/deck"
-	"golang.org/x/sys/windows/registry"
+	"github.com/google/deck/backends/eventlog"
 	"github.com/google/subcommands"
+	"golang.org/x/sys/windows/registry"
 )
 
 // Available flags

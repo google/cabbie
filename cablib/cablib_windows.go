@@ -21,12 +21,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/cabbie/notification"
-	"golang.org/x/sys/windows/registry"
-	"golang.org/x/sys/windows"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
+	"github.com/google/cabbie/notification"
 	"github.com/google/glazier/go/power"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var (

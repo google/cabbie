@@ -16,8 +16,8 @@
 package updatecollection
 
 import (
-	"github.com/google/cabbie/updates"
 	"github.com/go-ole/go-ole"
+	"github.com/google/cabbie/updates"
 )
 
 // Collection represents an ordered list of updates.

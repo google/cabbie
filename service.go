@@ -14,8 +14,8 @@
 package main
 
 import (
-	"golang.org/x/net/context"
 	"fmt"
+	"golang.org/x/net/context"
 	"os"
 	"path/filepath"
 	"time"
@@ -23,12 +23,12 @@ import (
 	"flag"
 	"github.com/google/cabbie/cablib"
 	"github.com/google/deck"
+	"github.com/google/glazier/go/helpers"
+	"github.com/google/subcommands"
 	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
-	"golang.org/x/sys/windows/svc"
-	"github.com/google/subcommands"
-	"github.com/google/glazier/go/helpers"
 )
 
 // Available flags.

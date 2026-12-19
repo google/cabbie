@@ -15,9 +15,9 @@ package main
 
 import (
 	"bytes"
-	"golang.org/x/net/context"
 	"errors"
 	"fmt"
+	"golang.org/x/net/context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,19 +25,19 @@ import (
 	"time"
 
 	"flag"
-	"github.com/google/cabbie/notification"
+	"github.com/google/aukera/client"
 	"github.com/google/cabbie/cablib"
 	"github.com/google/cabbie/download"
 	"github.com/google/cabbie/install"
+	"github.com/google/cabbie/notification"
 	"github.com/google/cabbie/search"
 	"github.com/google/cabbie/session"
 	"github.com/google/cabbie/updatecollection"
 	"github.com/google/cabbie/updates"
 	"github.com/google/deck"
-	"github.com/google/aukera/client"
-	"golang.org/x/sys/windows"
-	"github.com/google/subcommands"
 	"github.com/google/glazier/go/helpers"
+	"github.com/google/subcommands"
+	"golang.org/x/sys/windows"
 )
 
 // Available flags

@@ -20,10 +20,10 @@ package updatecollection
 import (
 	"fmt"
 
-	"github.com/google/cabbie/cablib"
-	"github.com/google/cabbie/updates"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
+	"github.com/google/cabbie/cablib"
+	"github.com/google/cabbie/updates"
 )
 
 // New creates an empty update collection.
